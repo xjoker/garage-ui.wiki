@@ -1,6 +1,6 @@
 # Contributing
 
-For the complete contributor workflow, read the repository's [Contributing guide](https://github.com/xjoker/garage-ui/wiki/https://github.com/xjoker/garage-ui/blob/dev/CONTRIBUTING). That document owns build/check commands and contributor conventions; this Wiki explains operator and end-user tasks.
+For the complete contributor workflow, read the repository's [Contributing guide](https://github.com/xjoker/garage-ui/blob/dev/CONTRIBUTING.md). That document owns build/check commands and contributor conventions; this Wiki explains operator and end-user tasks.
 
 ## Build a change locally
 
@@ -24,4 +24,4 @@ GitHub Actions are disabled while development is unfinished. Do not assume a pul
 
 Give the assistant a bounded task: desired behavior, allowed files, relevant source/specification, verification commands, and a concrete completion criterion. Require it to inspect current signatures before coding and to report real check results, including prerequisites that were unavailable.
 
-When contributors work concurrently, use non-overlapping ownership and coordinate shared service ports, Garage fixtures, and SQLite state. Preserve other contributors' changes. Keep credentials and personal machine details out of prompts that will be published, patches, screenshots, and pull requests. The [AI contribution instructions](https://github.com/xjoker/garage-ui/wiki/https://github.com/xjoker/garage-ui/blob/dev/CONTRIBUTING#use-ai-assistance-within-a-bounded-task) explain these boundaries; human maintainers review, merge, and publish the result.
+When contributors work concurrently, use non-overlapping ownership and coordinate shared service ports, Garage fixtures, and SQLite state. Preserve other contributors' changes. Keep credentials and personal machine details out of prompts that will be published, patches, screenshots, and pull requests. The [AI contribution instructions](https://github.com/xjoker/garage-ui/blob/dev/CONTRIBUTING.md#use-ai-assistance-within-a-bounded-task) explain these boundaries; human maintainers review, merge, and publish the result.
