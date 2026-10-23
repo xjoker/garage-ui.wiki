@@ -1,113 +1,244 @@
 # Deployment
 
-The current release is an unpublished development draft. Use the **dev** source branch for the deployment files described here. Build locally; these examples do not depend on a published Garage UI image.
+## Choose a deployment
 
-```sh
-git clone --branch dev https://github.com/xjoker/garage-ui.git
-cd garage-ui
+Both container options use published amd64/arm64 images. No repository checkout or build toolchain is required.
+
+| You have | Use | Files to keep |
+|---|---|---|
+| An existing Garage cluster | [UI only](#connect-to-an-existing-garage) | `compose.yaml` |
+| No Garage installation | [Garage + UI](#run-garage-and-the-ui-together) | `compose.yaml` |
+
+For the shortest instructions, use the [README Compose example](https://github.com/xjoker/garage-ui/blob/main/README.md#docker-compose). This page covers network connections, HTTPS, other installation methods, and maintenance.
+
+## Connect to an existing Garage
+
+Use the minimal Compose file in the [README](https://github.com/xjoker/garage-ui/blob/main/README.md#docker-compose) for a deployment without `.env`. It is the preferred path for an existing Garage cluster.
+
+The reusable [`deploy/compose.external.yaml`](https://github.com/xjoker/garage-ui/blob/main/deploy/compose.external.yaml) template reads connection values from its environment. If you use that template, save the following private `.env` beside it, replacing the example values:
+
+```dotenv
+GARAGE_ADMIN_URL=http://192.0.2.10:3903
+GARAGE_ADMIN_TOKEN='replace-with-your-garage-admin-token'
+S3_ENDPOINT_URL=http://192.0.2.10:3900
+S3_REGION=garage
+COOKIE_SECURE=false
 ```
 
-## Try the bundled local Garage demo
+Use the `admin_token` from Garage's configuration or an appropriately scoped admin token. An S3 access key is a separate credential and cannot authenticate the Admin API. The region must match Garage's `[s3_api].s3_region`.
 
-With Docker and Docker Compose available, run from the repository root:
-
-```sh
-docker compose -f deploy/compose.yaml up -d --build
-```
-
-Open [the local UI](http://127.0.0.1:3909), create the first administrator, and check **Overview**. The example starts Garage v2.4.1 in single-node mode, initializes its layout, and wires the UI to Garage's admin/S3 services. You do not need an additional layout assign/apply command for this demo.
-
-The UI uses `http://garage:3903` for administration and `http://garage:3900` for S3 with region `garage`. A dedicated UI secret volume receives only admin/metrics tokens, readable by UID 65532. Garage's RPC secret stays separate. Data lives in named volumes.
-
-The example publishes services on loopback only and sets `COOKIE_SECURE=false` for its local HTTP UI. It is a development example, not an Internet-facing HTTPS deployment. For share links, set a public S3 address reachable by the intended recipients.
-
-Inspect startup with:
+Save the [UI-only Compose configuration](https://github.com/xjoker/garage-ui/blob/main/deploy/compose.external.yaml) as `compose.yaml` beside `.env`:
 
 ```sh
-docker compose -f deploy/compose.yaml ps
-docker compose -f deploy/compose.yaml logs garage-ui garage
+chmod 600 .env
+docker compose up -d
 ```
 
-Preserve volumes when stopping the demo. Removing its data volumes removes its persisted state.
+Open [http://localhost:3909](http://localhost:3909) and create the first UI administrator. This username and password are local UI credentials, not Garage or S3 credentials. See [Getting started](https://github.com/xjoker/garage-ui/wiki/Getting-started) to create a bucket, grant an S3 key access, and upload a file.
 
-## Connect containers to your existing Garage
+The Compose file pins a UI release, restarts it unless explicitly stopped, and persists UI state in a named volume. The UI runs as UID/GID 65532 with a read-only root filesystem; a one-shot init container gives it ownership of the volume. No external database is needed. Set `GARAGE_UI_VERSION` in `.env` to select another published release.
 
-Use [deploy/compose.external.yaml](https://github.com/xjoker/garage-ui/blob/dev/deploy/compose.external.yaml). This starts the UI against an existing cluster rather than starting another Garage.
+### Reach your existing Garage
 
-Create a private `.env` file outside version control, supplying these four required variables with your actual cluster settings:
+Both the Admin and S3 URLs must work **from the UI container**. They are backend connections, so the browser does not need access to the Admin API.
 
-| Variable | Required value |
+| Where Garage runs | Addresses to use |
 |---|---|
-| `GARAGE_ADMIN_URL` | Admin API address reachable from the UI container |
-| `GARAGE_ADMIN_TOKEN` | Actual Garage admin token |
-| `S3_ENDPOINT_URL` | S3 API address reachable from the UI container |
-| `S3_REGION` | Region configured in Garage |
+| Another machine | Its private IP or DNS name, such as `http://192.0.2.10:3903` and `http://192.0.2.10:3900` |
+| A container on the same Docker network | Its service name, such as `http://garage:3903` and `http://garage:3900` |
+| The Docker host | `http://host.docker.internal:3903` and `http://host.docker.internal:3900`, subject to the host setup below |
 
-Then run:
+To join Garage's existing Docker network, create `compose.override.yaml` beside `compose.yaml`, replacing the network name with the actual one shown by `docker network ls`:
 
-```sh
-docker compose --env-file .env -f deploy/compose.external.yaml up -d --build
+```yaml
+networks:
+  default:
+    external: true
+    name: your-existing-garage-network
 ```
 
-This example keeps secure cookies enabled by default. Serve the UI behind your HTTPS reverse proxy. For an explicitly local HTTP trial only:
+Compose loads this override automatically. Use Garage's service name or network alias in `.env`; sharing a physical host alone does not connect separate Compose networks.
 
-```sh
-COOKIE_SECURE=false docker compose --env-file .env -f deploy/compose.external.yaml up -d --build
+Docker Desktop supplies `host.docker.internal`. On Linux Docker Engine, add this service override to `compose.override.yaml` when using that hostname:
+
+```yaml
+services:
+  garage-ui:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 ```
 
-Do not use container-local `127.0.0.1` for an API hosted in another container. Use a Docker-network service address or another address reachable from this container. For sharing, configure `S3_PUBLIC_ENDPOINT_URL` independently with an address reachable by browsers.
+Garage must listen on an address reachable from that container network. A host service bound only to `127.0.0.1` is not reachable through the Linux bridge gateway. Keep the Admin API restricted to the private network; it does not need a public port.
 
-## Build images for your own registry or cluster
+After changing `.env` or an override, run `docker compose up -d` to recreate the affected service. `docker compose restart` does not apply changed environment variables.
+
+## Run Garage and the UI together
+
+Deploy with the [Garage + UI Compose configuration](https://github.com/xjoker/garage-ui/blob/main/deploy/compose.yaml), saved as `compose.yaml`:
 
 ```sh
-scripts/build.sh --images amd64
+docker compose up -d
 ```
 
-This builds and loads `garage-ui:<VERSION>-amd64` locally. Choose `arm64` for ARM, or omit the architecture to build both. The version comes from the root `VERSION` file. `scripts/build.sh` passes the full current Git commit as `GIT_COMMIT` to native and image builds; `scripts/release.sh` uses this build path and checks the exact final images against `/healthz` for matching version and commit. The build uses buildx without cache; it does not push images.
+The configuration uses published UI and Garage v2.4.1 images. Initialization is included in the Compose file; no extra script or `.env` is required.
 
-The runtime image contains one Rust binary with the browser assets embedded. It serves the UI and API from one process on 0.0.0.0:3909, runs as UID/GID 65532, and has no shell, Bun, or Node.js runtime. It needs no browser CDN or separate frontend deployment. Mount a writable `/data` for its UI database and generated session key; mount secret files read-only. Put a trusted HTTPS proxy in front of externally reachable deployments.
+The stack generates separate RPC, Admin, and metrics secrets, preserves them on subsequent starts, and starts Garage with `--single-node` to initialize its layout. Only Admin/metrics tokens are mounted into the UI; its container cannot read Garage's RPC secret.
 
-## Verify the deployed source revision
+| Volume | Contents |
+|---|---|
+| `garage-ui-data` | UI accounts, sessions, audit, bucket-key selections, and session key |
+| `garage-data` | Garage objects and metadata |
+| `garage-config` | Generated Garage configuration and credentials |
+| `garage-ui-secrets` | Admin/metrics tokens readable by the UI |
 
-Compare `/healthz` with the full commit used for the build. The response field is `commit`, alongside `version`, `status`, and `build_time`:
+Compose prefixes these names with the project name. Keep the deployment directory name or an explicit `-p` project name consistent when recreating the stack, so it reuses the same volumes.
+
+Open [http://localhost:3909](http://localhost:3909) and create a UI administrator. This setup provides **one Garage node without data redundancy**; use Garage's [cluster deployment guide](https://garagehq.deuxfleurs.fr/documentation/cookbook/real-world/) for production storage.
+
+By default, the UI and Garage ports 3900–3903 are published only on loopback. The UI connects to Garage internally, using `http://garage:3903`, `http://garage:3900`, and region `garage`.
+
+Optional settings go in a `.env` beside `compose.yaml`:
+
+```dotenv
+PORT=3909
+COOKIE_SECURE=false
+GARAGE_UI_VERSION=20261023.3
+# Set only when recipients can reach S3 at this address:
+# S3_PUBLIC_ENDPOINT_URL=https://s3.example.com
+```
+
+Setting a public S3 URL does not expose the S3 service. Configure its own reachable address or HTTPS reverse proxy before creating share links; the default loopback binding cannot be reached by recipients on another machine. Garage Admin/S3 connection settings for this stack are fixed in `compose.yaml`; the four connection variables for the UI-only deployment do not override them.
+
+## Serve the UI over HTTPS
+
+For remote setup over SSH, keep the default loopback binding and local HTTP settings:
 
 ```sh
-git rev-parse HEAD
+ssh -L 3909:127.0.0.1:3909 your-server
+```
+
+Replace `your-server` with your SSH destination and open [http://localhost:3909](http://localhost:3909) on your workstation.
+
+For ongoing remote access, put an HTTPS reverse proxy in front of `127.0.0.1:3909`. In the minimal README examples, change the UI service’s `COOKIE_SECURE` environment value to `"true"`; the extended deployment files read `COOKIE_SECURE=true` from `.env`. Then run `docker compose up -d`. A proxy in another container needs a shared Docker network and must reach `garage-ui:3909`; its loopback address is not the host's.
+
+If the proxy overwrites `X-Forwarded-For` and direct access is restricted, add this to `compose.override.yaml` so login limits and audit records use the correct client address:
+
+```yaml
+services:
+  garage-ui:
+    environment:
+      TRUSTED_PROXY: "true"
+```
+
+Only enable this setting for a trusted proxy. See [Configuration](https://github.com/xjoker/garage-ui/wiki/Configuration) for `BASE_PATH`, secret files, private CAs, and other settings. Adding a new application variable to Compose's `.env` does not pass it into the container unless the Compose file references it; use a service `environment` override for settings absent from the supplied file.
+
+## Check startup, restart, or stop
+
+```sh
+docker compose ps
+docker compose logs --tail=100 garage-ui
+curl --fail --silent http://127.0.0.1:3909/healthz
+docker compose down
+```
+
+Use `docker compose restart garage-ui` to restart without changing configuration. Use `docker compose up -d` after editing settings.
+
+`down` preserves volumes. **Adding `--volumes` deletes their data**, including stored objects in the combined stack. To stop only the UI while leaving Garage running, use `docker compose stop garage-ui`.
+
+If an image pull reports `unauthorized`, check that the chosen release exists and its GHCR package is public; public release images need no GitHub account or Docker login. A public source repository alone does not make its container package public. For login loops or connection failures, use [Troubleshooting](https://github.com/xjoker/garage-ui/wiki/Troubleshooting).
+
+## Docker without Compose
+
+Create a private `.env` with the four Garage connection settings and `COOKIE_SECURE=false` as in [UI-only deployment](#connect-to-an-existing-garage), then run:
+
+```sh
+docker run -d --name garage-ui --restart unless-stopped \
+  --read-only --tmpfs /tmp --env-file .env \
+  -p 127.0.0.1:3909:3909 -v garage-ui-data:/data \
+  ghcr.io/xjoker/garage-ui:20261023.3
+```
+
+Open [http://localhost:3909](http://localhost:3909). For HTTPS use `COOKIE_SECURE=true`. Add `--network` with Garage's network name when connecting to another container. On Linux, add `--add-host host.docker.internal:host-gateway` to reach a host service by that name.
+
+The image gives a fresh named volume the non-root user's ownership; an existing directory or volume must already be writable by UID/GID 65532. Keep `/data` mounted across container replacements.
+
+## Download the Linux binary
+
+Choose `garage-ui-linux-amd64` for an x86-64 Linux host or `garage-ui-linux-arm64` for an ARM64 Linux host. These binaries do not run natively on macOS or Windows; use Docker there. Download the binary and `SHA256SUMS` from the same [release](https://github.com/xjoker/garage-ui/releases), then verify. `SHA256SUMS` lists every release file under its download name, including `default.env.example`; keep that name while verifying and rename it to `.env` afterwards. `--ignore-missing` only skips files you did not download:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+chmod +x garage-ui-linux-amd64
+```
+
+Set the four Garage connection variables in the process environment. For example, with a local Garage and a token stored in a private file:
+
+```sh
+export GARAGE_ADMIN_URL=http://127.0.0.1:3903
+export API_ADMIN_KEY_FILE="$HOME/.config/garage-ui/admin-token"
+export S3_ENDPOINT_URL=http://127.0.0.1:3900
+export S3_REGION=garage
+export COOKIE_SECURE=false
+./garage-ui-linux-amd64
+```
+
+Replace the addresses and region with your Garage configuration, create the token file before starting, and use the ARM64 filename on that architecture. The binary defaults to `127.0.0.1:3909`; set `PORT` to use another port, for example to run a second instance with its own `DATA_DIR`. It stores UI state in `./data`, which it keeps at mode `0700`. Preserve that directory across upgrades. Binaries and images are unsigned; SHA-256 checksums verify integrity, not publisher identity. Releases also include an SPDX SBOM.
+
+## Build from source
+
+Source builds are for contributors or custom changes. Follow [Contributing](https://github.com/xjoker/garage-ui/blob/main/CONTRIBUTING.md#set-up-local-development) for Rust/Bun prerequisites and `scripts/build.sh`.
+
+Use `scripts/build.sh --images amd64` or `arm64` to load a local container image; omit the architecture to build both. The default local tag is `garage-ui:<VERSION>-local-<architecture>`. These builds are not pushed.
+
+Both Compose files use published images and have no source build context. To use a custom image, tag it as `ghcr.io/xjoker/garage-ui:local`, set `GARAGE_UI_VERSION=local` in `.env`, and start with `docker compose up -d --pull never`.
+
+## Verify the deployed version
+
+```sh
 curl --fail --silent http://127.0.0.1:3909/healthz
 ```
 
-The commit must match exactly; matching version numbers alone are insufficient. Run the probe against the actual deployment address when verifying a remote instance. A source archive without Git metadata reports `unknown` unless its builder supplies a valid full hexadecimal `GIT_COMMIT` (40 or 64 characters); malformed values fail the build.
-
-For Compose, source identity is optional. The default is honestly `unknown`. To embed the current revision when building the local demo:
-
-```sh
-GIT_COMMIT=$(git rev-parse HEAD) docker compose -f deploy/compose.yaml up -d --build
-```
-
-The existing-cluster Compose file accepts the same environment variable. Build from the intended checked-out source; the identifier does not attest to uncommitted edits.
+The response includes `version`, `commit`, `status`, and `build_time`. Compare the version and full commit with the release tag. Probe the actual deployment address when verifying a remote instance; a successful push or a running container does not prove that the intended image is in use. **Settings → About** also shows the version.
 
 ## Deploy the UI with Helm
 
-The [Helm chart](https://github.com/xjoker/garage-ui/tree/dev/deploy/helm/garage-ui) installs the UI only. It expects an existing Garage cluster and an image accessible to your Kubernetes nodes. Load or publish your built image using your cluster's normal workflow before installation.
-
-Create a private values file with your image repository/tag and cluster addresses. Configure `garageAdminUrl`, `s3EndpointUrl`, and `s3Region`; use `s3PublicEndpointUrl` when sharing is needed. Supply `secrets.garageAdminToken` and any metrics or S3 key pair through your private deployment configuration. Do not commit the resulting file.
+The [Helm chart](https://github.com/xjoker/garage-ui/tree/main/deploy/helm/garage-ui) installs the UI only and expects an existing Garage cluster. Configure `garageAdminUrl`, `s3EndpointUrl`, and `s3Region` in a private values file. Supply `secrets.garageAdminToken` through private deployment configuration. Set `s3PublicEndpointUrl` when sharing is needed. Do not commit secrets.
 
 ```sh
 helm upgrade --install garage-ui deploy/helm/garage-ui -f private-values.yaml
 ```
 
-`persistence.size` controls the UI volume request. The chart's TLS settings are for the UI's outgoing Garage connections: `tls.caSecret` mounts a Secret containing `ca.crt`; `tls.insecure` deliberately disables certificate verification. These settings do not provision HTTPS for the browser. Arrange ingress/proxy TLS through your cluster's normal configuration.
-
-The chart uses `/readyz` for readiness and the binary's `-health` check for liveness. Liveness checks whether the UI responds; it is separate from Garage connection status displayed in the console.
+The chart uses the release image by default. Override `image.repository` and `image.tag` for another image, and `persistence.size` for the UI volume. The volume is a PersistentVolumeClaim from the cluster's default StorageClass. The UI refuses to start on a volume that other users can write to, which includes the `0777` volumes that local-path (the k3s default) and NFS subdirectory provisioners create; see [Troubleshooting: Kubernetes volumes](https://github.com/xjoker/garage-ui/wiki/Troubleshooting#kubernetes-volumes) before installing on such storage. `trustedProxy: true` is appropriate only behind an ingress or proxy that overwrites `X-Forwarded-For`. The TLS settings `tls.caSecret` and `tls.insecure` apply to outgoing Garage connections, not browser HTTPS; arrange ingress TLS separately. Liveness uses the binary's health check, while readiness uses `/readyz`.
 
 ## Back up and restore UI state
 
 Preserve **all of `DATA_DIR`**, including `garage-ui.sqlite`, any SQLite WAL/SHM sidecars, and `session.key`. If using `SESSION_KEY_FILE`, preserve that external key separately. A simple consistent filesystem backup is to stop the UI service before copying or snapshotting its volume, then restart it after the backup. Do not copy only the main SQLite file while writes continue.
 
-To restore, stop the UI, restore the complete saved state and key, ensure the runtime user can read/write the data directory, and restart with the intended configuration. Verify that the expected users and audit records appear and Garage connections work. Keep the saved copy until restoration is verified.
+The UI keeps `DATA_DIR` at mode `0700` and its files at `0600`, owned by the service user (UID 65532 in the container image). Run backup and monitoring jobs that read it as that user or as root; a job running as another user cannot read the directory. A backup holds password hashes, sessions, and audit records: store it as sensitively as the live volume.
+
+To restore, stop the UI, restore the complete saved state and key, ensure the runtime user owns the data directory and can read/write it, and restart with the intended configuration. Startup changes restored files back to `0600`, and stops with an error if other users, or a group other than the runtime user's own, can write to the directory. Verify that the expected users and audit records appear and Garage connections work. Keep the saved copy until restoration is verified.
 
 UI backups preserve local accounts, sessions, audit, ZIP tokens, and bucket-key selections. Objects, Garage keys/tokens, cluster metadata, and Garage snapshots require Garage's own backup process.
 
+Backups taken before 20261019.1 store session cookies in plain text. Restoring such a backup with a version before 20261019.1 makes those cookies valid again until they expire (24 hours at most by default); 20261019.1 and later delete them at the first start. After a rollback to a version before 20261019.1 and a later upgrade, the sessions the older version created are not deleted at startup: they cannot sign in to the newer version, and they are removed when they expire.
+
 ## Upgrade deliberately
 
-Back up state, build the intended source revision, and restart with the same data volume and configuration. Check **Settings → About** and the exact `/healthz` commit, then verify login, health, and an appropriate storage operation against the intended Garage. A version number or a running container alone does not prove the correct browser bundle or cluster connection is in use.
+Back up UI state first. In the minimal README examples, change the UI service’s `image` tag to the chosen release. The extended deployment files select it through `GARAGE_UI_VERSION` in `.env`. Then pull and recreate the service with the same volume and configuration:
+
+```sh
+docker compose pull garage-ui
+docker compose up -d --no-deps garage-ui
+```
+
+Keep the saved `COOKIE_SECURE` setting appropriate for HTTP or HTTPS. These commands update only the UI; upgrade Garage separately using its own upgrade guide. Check **Settings → About**, verify `/healthz`, and confirm login and a storage operation. Keep your backup until verification succeeds.
+
+Upgrading from a version before 20261019.1 signs every user out once: the first start deletes the sessions an earlier version stored, and the log records `signed out sessions stored before session digests`. Sign in again; scripts that hold a session cookie need a new one. Accounts, passwords, and roles are unchanged.
+
+## How release artifacts are produced
+
+GitHub Actions produces releases from version tags, following the [release policy](https://github.com/xjoker/garage-ui/blob/main/docs/engineering.md#79-release-and-images). Local scripts remain useful for development and diagnosis, but they are not the normal publication path.
+
+A valid `YYYYMMDD.N` tag must match `VERSION` and the package manifests. The workflow validates this match, runs frontend and Rust tests and secret scans, then builds and verifies the amd64/arm64 images and static binaries, generates an SBOM and checksums, and publishes the images and GitHub release attachments. `compose.yaml` and `default.env.example` are included in each release for users who prefer the extended templates.
+
+GHCR visibility is independent of repository visibility. The maintainer must make the package public once; the publication process verifies anonymous access before publishing the release. Images and binaries are unsigned, with signing and build-provenance attestations deferred.

@@ -1,4 +1,5 @@
 - [Home](https://github.com/xjoker/garage-ui/wiki/Home)
+- [Garage support assessment](https://github.com/xjoker/garage-ui/blob/main/docs/garage-support.md)
 - [Getting started](https://github.com/xjoker/garage-ui/wiki/Getting-started)
 - [Deployment](https://github.com/xjoker/garage-ui/wiki/Deployment)
 - [Configuration](https://github.com/xjoker/garage-ui/wiki/Configuration)

@@ -8,18 +8,20 @@ Enter **Username** and **Password**, then choose **Log in**. The browser receive
 
 In **Settings → Change password**, enter **Current password** and **New password**, then choose **Change password**. A successful change displays **Password updated** and replaces the current login session. Other sessions for the account are invalidated. Use **Log out** when finished on a shared device.
 
-Sessions normally expire after 24 hours absolute age or two hours idle time. A login screen after expiry is expected; sign in again. The operator can configure both durations.
+Sessions normally expire after 24 hours absolute age or two hours idle time. A login screen after expiry is expected; sign in again. The operator can configure both durations. The UI database stores only a SHA-256 digest of each session cookie, and expired sessions are deleted at startup and every five minutes.
 
 ## Choose roles and content permissions
 
 | Account | Can do |
 |---|---|
 | Administrator | Manage buckets, keys, objects, users, tokens, audit, layout, and maintenance; read and share content |
-| Viewer | Read overview, bucket/key information, and object listings/metadata; change own password |
+| Viewer | Read overview, cluster health, nodes and layout history (read-only), bucket/key information, and object listings/metadata; change own password |
 | Viewer with Download | Also read previews/thumbnails and download objects/ZIPs |
 | Viewer with Download and Share | Also issue share links when the public S3 address is configured |
 
 **Share** alone is insufficient: a viewer also needs **Download**. UI roles restrict console operations; they do not replace the Garage permissions of the S3 key used by the server.
+
+A viewer can also be bound to one Garage access key through the user API (`access_key_id`), which limits it to the buckets of that key. The bound key must be read-only: binding a key that holds `write` or `owner` on any bucket is refused with `403 key_exceeds_role`. A viewer stays read-only even when its bound key later gains write access in Garage: uploads, deletes, and incomplete-upload aborts return `403 viewer_read_only`, and reads keep working.
 
 ## Manage accounts as an administrator
 
@@ -28,7 +30,7 @@ Sessions normally expire after 24 hours absolute age or two hours idle time. A l
 3. Use the user's **Edit** action to change **Role**, **Download**, **Share**, or **Disabled**. Review the saved state before leaving.
 4. To reset another account, enter its new password and choose **Reset password**. Give the password to the user through a secure channel.
 
-To remove an account, open its **Edit** dialog and choose **Delete**. Deletion starts immediately without a separate confirmation; existing sessions for that account lose access.
+To remove an account, open its **Edit** dialog, choose **Delete**, and then choose **Confirm** in the confirmation dialog. **Cancel** or Escape keeps the account. After confirmation, existing sessions for that account lose access.
 
 Usernames are unique without regard to ASCII case, 1–64 characters long, and cannot contain spaces, control characters, or semicolons. Passwords need at least 10 characters and no more than 72 UTF-8 bytes; they cannot be blank. Use a long unique password within that limit.
 
